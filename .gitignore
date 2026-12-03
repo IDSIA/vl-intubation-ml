@@ -1,0 +1,17 @@
+# Only the analysis and figure code is published: everything else (data, outputs, figures, logs, the tools that edit the
+# manuscript files, internal notes) stays local.
+/*
+!/.gitignore
+!/README.md
+!/prepare_features.py
+!/run_cv.py
+!/make_report.py
+!/make_contrasts.py
+!/make_shap_plots.py
+!/src/
+
+!/tools/
+/tools/*
+!/tools/export_anaesthesia.py
+__pycache__/
+*.pyc
