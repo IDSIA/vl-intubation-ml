@@ -1,7 +1,6 @@
 """Loading of the feature matrix, record filters, variable groups and domains.
 
-The feature matrix is produced by prepare_features.py (port of 00.prepare_data.py
-and 30.features_extraction.py of the original code).
+The feature matrix is produced by src.prepare_features.
 """
 from pathlib import Path
 
@@ -18,7 +17,7 @@ AUX_PATH = Path("data/HEAVEN_2026_AUX.csv")
 DOMAINS = ["all", "emergency", "non_emergency"]  # all records first, then the two subsets
 DOMAIN_LABEL = {"emergency": "Emergency", "non_emergency": "Non-emergency", "all": "All intubations"}
 
-# variable sets = unions of the three groups (players of the group-Shapley game)
+# variable sets = unions of the three groups
 GROUPS = ["heaven", "pogo", "parameters"]
 SERIES = {  # order used in all tables: single groups, pairs, all three groups
     "HEAVEN": ("heaven",),
@@ -42,10 +41,9 @@ TRIVIAL = {
 # choices made by the clinician at the time of the intubation: they may encode the anticipated difficulty, so they are not
 # used as predictors in the main analysis (like the blade type); the configuration `adult_vl_choices` includes them
 BLADE = ["atemwegsmanagement_2", "atemwegsmanagement_3"]  # C-MAC Macintosh blade, C-MAC D-Blade
-TECHNIQUE = ["atemwegsmanagement_1"] + BLADE  # direct laryngoscopy + blades (configuration with all techniques)
 PROCEDURAL_PREFIXES = ["atemwegsmanagement_tubusgroesse", "atemweg_apnoeische_oxygenierung", "funtion_der_ausf_hrenden_p", "titel_pflege",
                        "erfahrungsjahre"]
-# paired bootstrap comparisons (A minus B) computed by make_report.py / make_contrasts.py
+# paired bootstrap comparisons (A minus B) computed by src.report
 CONTRASTS = [
     ("POGO", "HEAVEN"),
     ("HEAVEN + POGO", "HEAVEN"),
@@ -60,10 +58,8 @@ CONTRASTS = [
 ]
 CONFIGS = {  # name -> (record filters, columns dropped from the predictors, column prefixes dropped from the predictors)
     "adult_vl_noblade": (["adult", "no_arrest", "vl", "pogo"], BLADE, PROCEDURAL_PREFIXES),  # MAIN analysis: POGO recorded, patient characteristics only
-    "adult_vl_choices": (["adult", "no_arrest", "vl", "pogo"], [], []),                      # sensitivity: blade and procedural choices included
-    "adult_vl_noblade_pogoimp": (["adult", "no_arrest", "vl"], BLADE, PROCEDURAL_PREFIXES),  # sensitivity: intubations without POGO included (POGO imputed)
-    "adult": (["adult", "no_arrest"], TECHNIQUE, PROCEDURAL_PREFIXES),                       # sensitivity: all laryngoscopy techniques
-    "adult_mac": (["adult", "no_arrest", "vl", "mac", "pogo"], BLADE, PROCEDURAL_PREFIXES),  # sensitivity: D-Blade intubations excluded
+    "adult_vl_choices": (["adult", "no_arrest", "vl", "pogo"], [], []),                      # sensitivity: blade and procedural choices included (Table S5)
+    "adult_mac": (["adult", "no_arrest", "vl", "mac", "pogo"], BLADE, PROCEDURAL_PREFIXES),  # sensitivity: D-Blade intubations excluded (Table S6)
 }
 
 

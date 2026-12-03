@@ -49,7 +49,7 @@ FIXED = {
     "atemwegsmanagement_2": "Blade: C-MAC Macintosh", "atemwegsmanagement_3": "Blade: C-MAC D-Blade", "atemwegsmanagement_1": "Direct laryngoscopy",
     "atemweg_pogo_score": "POGO score",
 }
-# Terminology of the manuscript (clinicians, December 2026): "anatomical and physiological factors" instead of "HEAVEN criteria".
+# Terminology of the manuscript: "anatomical and physiological factors" instead of "HEAVEN criteria".
 # Internal names (variable sets "HEAVEN + POGO", columns welche_heaven_kriterien___i) are unchanged; only what is displayed changes.
 FACTORS = "Anatomical and physiological factors"
 FACTOR_NAMES = {1: "Hypoxaemia", 2: "Obesity", 3: "Anatomical abnormalities", 4: "Vomit, blood or fluid", 5: "Exsanguination",

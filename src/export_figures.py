@@ -1,26 +1,19 @@
-"""Figures of the manuscript for Anaesthesia (December 2026): every figure regenerated from the cached results with the
-manuscript terminology ("anatomical and physiological factors"), as a vector PDF and as a 600 dpi TIFF (LZW), each
-under 10 MB. Names follow manuscript V1.8 and Supplement V1.0:
+"""Figures of the paper, regenerated from the cached results: vector PDF and 600 dpi TIFF (LZW), each under 10 MB.
 
-  Figure 1   flow diagram (the clinicians' drawing, converted from the EMF embedded in "Figures Manuskript.docx")
-  Figure 1 bis  the same flow diagram redrawn in the style of the other figures (proposed alternative)
+  Figure 1   flow diagram of the study population
   Figure 2   curves of the logistic regression models, all intubations
-  Figure 3   odds ratios of the six factors and the POGO classes
+  Figure 3   odds ratios of the six anatomical and physiological factors and of the POGO classes
   Figure S1  workflow of the analysis
   Figure S2  curves of the three algorithms
   Figure S3  SHAP summaries of the three algorithms
 
-Usage (from heaven_2026/): python tools/export_anaesthesia.py <destination folder> [<Figures Manuskript.docx>]
+Usage: python -m src.export_figures <destination folder>
 """
 import os
-import subprocess
 import sys
-import tempfile
-import zipfile
 from pathlib import Path
 
 os.environ["HEAVEN_FIG_DPI"] = "600"
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd
 from PIL import Image
@@ -43,15 +36,15 @@ def to_tiff(png: Path, tif: Path):
     png.unlink()
 
 
-def main(dst: Path, figures_docx: Path | None):
+def main(dst: Path):
     dst.mkdir(parents=True, exist_ok=True)
     pred = pd.read_csv(OUT_CFG / "predictions.tsv", sep="\t")
     df_of = lambda md: pred[(pred["model"] == md) & (pred["mask_name"] == "all")]
 
     made = {}
-    p = dst / "Figure 1 bis.png"
+    p = dst / "Figure 1.png"
     flow_figure.draw(str(p), flow_counts())
-    made["Figure 1 bis"] = p
+    made["Figure 1"] = p
     p = dst / "Figure 2.png"
     single_figure(None, df_of("lr"), SERIES_MAIN, p)
     made["Figure 2"] = p
@@ -72,37 +65,10 @@ def main(dst: Path, figures_docx: Path | None):
     grid_figure([(MODEL_LABEL[md], df_of(md)) for md in ("lr", "rf", "gb")], SERIES_MAIN, p)
     made["Figure S2"] = p
     p = dst / "Figure S3.png"
-    cwd = os.getcwd()
     shap_panel.draw(CFG, str(p))
     made["Figure S3"] = p
     for name, png in made.items():
         to_tiff(png, png.with_suffix(".tif"))
-
-    # Figure 1: the clinicians' flow diagram (EMF) -> PDF (vector) and 600 dpi TIFF
-    if figures_docx and figures_docx.exists():
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            with zipfile.ZipFile(figures_docx) as z:
-                emf = [n for n in z.namelist() if n.lower().endswith(".emf")]
-                (tmp / "Figure 1.emf").write_bytes(z.read(emf[0]))
-            subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", str(tmp), str(tmp / "Figure 1.emf")],
-                           check=True, capture_output=True)
-            import pymupdf
-            doc = pymupdf.open(tmp / "Figure 1.pdf")
-            page = doc[0]
-            # crop the page to the drawing (union of its vector paths and text), 10 pt margin
-            r = pymupdf.Rect()
-            for d in page.get_drawings():
-                if d["rect"].width < 0.9 * page.rect.width or d["rect"].height < 0.9 * page.rect.height:  # skip a page-size background
-                    r |= d["rect"]
-            for b in page.get_text("blocks"):
-                r |= pymupdf.Rect(b[:4])
-            r = (r + (-10, -10, 10, 10)) & page.rect
-            out = pymupdf.open()
-            out.new_page(width=r.width, height=r.height).show_pdf_page(pymupdf.Rect(0, 0, r.width, r.height), doc, 0, clip=r)
-            out.save(dst / "Figure 1.pdf")
-            out[0].get_pixmap(dpi=600).save(tmp / "fig1.png")
-            to_tiff(tmp / "fig1.png", dst / "Figure 1.tif")
 
     for f in sorted(dst.iterdir()):
         size = f.stat().st_size
@@ -114,4 +80,4 @@ def main(dst: Path, figures_docx: Path | None):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)
+    main(Path(sys.argv[1]))

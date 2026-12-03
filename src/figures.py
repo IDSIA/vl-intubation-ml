@@ -14,12 +14,12 @@ import pandas as pd
 from sklearn.calibration import calibration_curve
 from sklearn.metrics import average_precision_score, precision_recall_curve, roc_auc_score, roc_curve
 
-from src.data import SERIES_ORDER, TRIVIAL
+from src.data import TRIVIAL
 from src.labels import set_label
 
 
 def dpi() -> int:
-    """Raster resolution: 300 for the working documents, HEAVEN_FIG_DPI=600 for the journal (Anaesthesia: 600 dpi for graphs)."""
+    """Raster resolution: 300 by default, HEAVEN_FIG_DPI=600 for the journal figures."""
     return int(os.environ.get("HEAVEN_FIG_DPI", "300"))
 
 PALETTE = {
@@ -160,38 +160,6 @@ def grid_figure(columns: list[tuple[str, pd.DataFrame]], series: list[str], path
     f.legend(handles=handles, loc="lower center", ncol=ncol_leg, frameon=False, bbox_to_anchor=(0.5, 0.0))
     n_rows_leg = -(-len(handles) // ncol_leg)
     f.tight_layout(rect=(0.02, 0.012 * n_rows_leg + 0.02, 1, 1))
-    f.savefig(path, dpi=dpi())
-    f.savefig(str(path).rsplit(".", 1)[0] + ".pdf")  # vector copy for the journal
-    plt.close(f)
-
-
-GROUP_LABEL = {"heaven": "HEAVEN", "pogo": "POGO", "parameters": "Parameters"}
-GROUP_COLOR = {"heaven": "#1f77b4", "pogo": "#ff7f0e", "parameters": "#2ca02c"}
-DOMAIN_SHORT = {"emergency": "Emergency", "non_emergency": "Non-emergency", "all": "All records"}
-
-
-def shapley_figure(sh: pd.DataFrame, path, algorithm="rf", domains=("emergency", "non_emergency", "all")):
-    """Group-Shapley bar chart (one algorithm): x = domains, bars = groups, panels = AUPRC / AUROC."""
-    sh = sh[sh["Algorithm"] == algorithm]
-    players = ["heaven", "pogo", "parameters"]
-    f, axs = plt.subplots(1, 2, figsize=(10, 4.0))
-    for ax, m in zip(axs, ["AUPRC", "AUROC"]):
-        d = sh[sh["Metric"] == m]
-        xt, labels = [], []
-        for pos, mask in enumerate([x for x in domains if x in set(d["Domain"])]):
-            dd = d[d["Domain"] == mask].set_index("Group")
-            for g, off in zip(players, (-0.27, 0, 0.27)):
-                r = dd.loc[g]
-                ax.bar(pos + off, r["shapley"], width=0.25, color=GROUP_COLOR[g], label=GROUP_LABEL[g] if pos == 0 else None)
-                ax.errorbar(pos + off, r["shapley"], yerr=[[r["shapley"] - r["ci_low"]], [r["ci_high"] - r["shapley"]]], color="black", capsize=2.5, linewidth=0.9)
-            xt.append(pos), labels.append(DOMAIN_SHORT[mask])
-        ax.axhline(0, color="black", linewidth=0.8)
-        ax.set_xticks(xt), ax.set_xticklabels(labels)
-        ax.set_ylabel(f"Shapley contribution to {m}\n(above the uninformative baseline)")
-        ax.set_title(m)
-        ax.spines[["top", "right"]].set_visible(False)
-    axs[0].legend(frameon=False, loc="upper left")
-    f.tight_layout()
     f.savefig(path, dpi=dpi())
     f.savefig(str(path).rsplit(".", 1)[0] + ".pdf")  # vector copy for the journal
     plt.close(f)

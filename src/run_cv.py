@@ -4,13 +4,12 @@ Steps: (1) MICE imputation of every outer fold of every domain (cached in output
 (2) one job per (algorithm, domain, variable set): tuning + fit + prediction (+ SHAP for random forests);
 (3) trivial ranking benchmarks; (4) pooled predictions written to output/<config>/predictions.tsv.
 
-Usage: python run_cv.py --config NAME [--filters adult,vl] [--drop_features a,b] [--folds 20] [--jobs 48]
+Usage: python -m src.run_cv --config NAME [--folds 20] [--jobs 48]
 """
 import argparse
 import logging
 import os
 import warnings
-from functools import partial
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 

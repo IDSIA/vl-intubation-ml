@@ -1,4 +1,4 @@
-"""Schematic of the work-flow (Figure S1 of the material for paper).
+"""Workflow of the analysis (Figure S1).
 
 Drawn at its printed size: the canvas is W inches wide and is placed at 17 cm (full text width) in the document, so the printed
 font size is about 0.64 x the size used here (body ~7.4 pt, box titles ~8 pt, panel titles ~9 pt). One data unit = one inch.

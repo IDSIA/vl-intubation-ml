@@ -1,4 +1,4 @@
-"""Per-fold multiple-imputation-by-chained-equations with miceforest (as in SPEARHEAD):
+"""Per-fold multiple imputation by chained equations with miceforest:
 the kernel is fitted on the training fold only and applied to the test fold.
 One imputation per (domain, outer fold) on the full feature matrix, cached on disk
 and shared by all variable sets and both algorithms.
@@ -7,7 +7,6 @@ import os
 import warnings
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold
 

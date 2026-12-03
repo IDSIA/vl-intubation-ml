@@ -1,9 +1,9 @@
-"""Flow diagram of the study population (Figure 1 bis): the same content as the clinicians' Figure 1, drawn in the style of
-the workflow (Figure S1) and of the other figures: same boxes, palette and fonts. Counts come from the data (flow_counts).
+"""Flow diagram of the study population (Figure 1), in the style of the workflow (Figure S1): same boxes, palette and
+fonts. Counts come from the data (flow_counts).
 
 Regular grid: all boxes share one height (except the first, which has one more line), the two columns are almost equally
-wide, the gaps are uniform and the excluded boxes are centred on them (as in the clinicians' drawing). Drawn at its printed size like the workflow: canvas W inches wide, meant to be placed at
-about 14.5 cm. Usage: python -m src.flow_figure <out.png>
+wide, the gaps are uniform and the excluded boxes are centred on them. Drawn at its printed size: canvas W inches wide,
+meant to be placed at about 14.5 cm. Usage: python -m src.flow_figure <out.png>
 """
 import matplotlib
 

@@ -1,5 +1,5 @@
 """Forest plot of the odds ratios of the HEAVEN + POGO logistic regression fitted on all records (complete cases).
-Usage: python src/or_figure.py <config> <out.png>   (writes also <out>.tsv with the estimates)"""
+Usage: python -m src.or_figure <config> <out.png>   (writes also <out>.tsv with the estimates)"""
 import sys
 import warnings
 
@@ -14,7 +14,7 @@ import statsmodels.api as sm
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from src.data import CONFIGS, load
-from src.labels import FACTOR_NAMES, FACTORS, label
+from src.labels import FACTOR_NAMES, FACTORS
 
 HEAVEN_SHORT = {1: "H – Hypoxaemia", 2: "E – Extremes of size", 3: "A – Anatomical abnormalities", 4: "V – Vomit / blood / fluid", 5: "E – Exsanguination",
                 6: "N – Neck mobility issues"}

@@ -1,14 +1,14 @@
-"""Additional analyses proposed by the clinicians in manuscript V1.8 (December 2026), main configuration only.
+"""Additional analyses of the main configuration (Tables S12-S14).
 
   unrated.tsv            intubations that met all other eligibility criteria but have no difficulty rating, compared with the
-                         analysed cohort (characteristics available for both groups; standardised differences)
-  calibration_all.tsv    calibration intercept (calibration-in-the-large) and slope of the three algorithms, all intubations
+                         analysed cohort (characteristics available for both groups)
+  calibration_all.tsv    calibration intercept and slope of the three algorithms, all intubations
   cluster_boot.tsv       95% CIs of AUPRC / AUROC / Brier score of the logistic regressions (all intubations) by bootstrap over
                          intubations (as in the paper) and by cluster bootstrap over airway operators
   cluster_contrasts.tsv  the paired differences of Table S3, with both bootstraps
   cluster_info.json      number of operators and intubations per operator
 
-Usage: python -m src.review_dec2026 [--n_boot 2000] [--only unrated,calibration,cluster]
+Usage: python -m src.additional_analyses [--n_boot 2000] [--only unrated,calibration,cluster]
 The operator names are used only as cluster labels; they are never written to the outputs.
 """
 import argparse
@@ -21,7 +21,9 @@ import numpy as np
 import pandas as pd
 
 from src.data import CONFIGS, CONTRASTS, RAW_PATH, SERIES_ORDER, TRIVIAL, load
-from src.extra_tables import calibration
+from src.extra_tables import calibration, characteristics
+from src.fields import TARGET, VARIABLE_LIST_DURING, VARIABLE_LIST_FEATURES_HEAVEN
+from src.prepare_features import features
 from src.metrics import METRICS, boot_indices, metric
 
 CFG = "adult_vl_noblade"
@@ -34,74 +36,18 @@ def _eligible(raw):
                & raw["atemweg_pogo_score"].isin([1, 2, 3, 4, 5])]
 
 
-def _smd_cont(a, b):
-    a, b = a.dropna(), b.dropna()
-    s = np.sqrt((a.var() + b.var()) / 2)
-    return (a.mean() - b.mean()) / s if s > 0 else 0.0
-
-
-def _smd_bin(p1, p2):
-    s = np.sqrt((p1 * (1 - p1) + p2 * (1 - p2)) / 2)
-    return (p1 - p2) / s if s > 0 else 0.0
-
-
 def unrated():
+    """Table S12: the characteristics of Table 1, for the analysed intubations and for those without a difficulty rating that
+    met all other eligibility criteria (same feature construction and same definitions as Table 1)."""
     raw = pd.read_csv(RAW_PATH, sep="|", encoding="utf-8-sig", low_memory=False)
-    el = _eligible(raw)
-    g = {"Analysed": el[el["effektive_schwierigkeit"].notna()], "No difficulty rating": el[el["effektive_schwierigkeit"].isna()]}
-    rows = []
-
-    def med(s):
-        s = s.dropna()
-        return f"{s.median():.0f} [{s.quantile(.25):.0f}–{s.quantile(.75):.0f}]"
-
-    def cont(name, col):
-        a, b = g["Analysed"][col], g["No difficulty rating"][col]
-        rows.append(dict(Characteristic=name, Analysed=med(a), Unrated=med(b), SMD=_smd_cont(a, b)))
-
-    def binary(name, fa, fb):
-        """fa, fb: boolean Series with NaN where the information is not recorded (excluded from the denominator)."""
-        out = {}
-        for k, f in (("Analysed", fa), ("Unrated", fb)):
-            f = f.dropna()
-            out[k] = (int(f.sum()), len(f))
-        p1, p2 = out["Analysed"][0] / out["Analysed"][1], out["Unrated"][0] / out["Unrated"][1]
-        rows.append(dict(Characteristic=name, Analysed=f"{out['Analysed'][0]} ({100 * p1:.1f}%)",
-                         Unrated=f"{out['Unrated'][0]} ({100 * p2:.1f}%)", SMD=_smd_bin(p1, p2)))
-
-    def head(name):
-        rows.append(dict(Characteristic=name, Analysed="", Unrated="", SMD=np.nan))
-
-    def cat(col, code, rec=None):
-        return {k: (v[col] == code).where(v[col].isin(rec) if rec is not None else v[col].notna()) for k, v in g.items()}
-
-    cont("Age (years), median [IQR]", "alter")
-    c = cat("geschlecht", 2); binary("Female sex", c["Analysed"], c["No difficulty rating"])
-    cont("Weight (kg), median [IQR]", "praemed_gewicht")
-    cont("Height (cm), median [IQR]", "praemed_groesse")
-    head("ASA class")
-    for i in range(1, 6):
-        c = cat("praemed_asa_klasse", i, [1, 2, 3, 4, 5]); binary(f"   ASA {i}", c["Analysed"], c["No difficulty rating"])
-    head("Mallampati class")
-    for i, lab in zip(range(1, 6), ["I", "II", "III", "IV", "Not assessable"]):
-        c = cat("praemed_mallampati", i, [1, 2, 3, 4, 5]); binary(f"   {lab}", c["Analysed"], c["No difficulty rating"])
-    head("POGO score")
-    for codes, lab in [([5], "> 75%"), ([4], "51–75%"), ([3], "26–50%"), ([1, 2], "0–25%")]:
-        c = {k: v["atemweg_pogo_score"].isin(codes).astype(float) for k, v in g.items()}
-        binary(f"   {lab}", c["Analysed"], c["No difficulty rating"])
-    head("Context")
-    c = {k: v["dringlichkeit"].isin([2, 3, 4])  # raw codes 2-4 = urgency levels 1-3 (as in src/data.py)
-         .where(v["dringlichkeit"].notna()) for k, v in g.items()}
-    binary("   Emergency intubation (urgency levels 1–3)", c["Analysed"], c["No difficulty rating"])
-    c = cat("atemwegsmanagement", 3); binary("   D-Blade", c["Analysed"], c["No difficulty rating"])
-    for code, lab in [(3, "Intubated by a resident"), (2, "Intubated by an attending physician"), (1, "Intubated by a senior consultant"),
-                      (4, "Intubated by a nurse anaesthetist")]:
-        c = cat("funtion_der_ausf_hrenden_p", code); binary(f"   {lab}", c["Analysed"], c["No difficulty rating"])
-    df = pd.DataFrame(rows)
-    df.columns = ["Characteristic", f"Analysed (n = {len(g['Analysed'])})", f"No difficulty rating (n = {len(g['No difficulty rating'])})",
-                  "Standardised difference"]
-    return df
-
+    el = _eligible(raw).reset_index(drop=True)
+    X, aux = features(el)
+    X = X.astype(float)
+    groups = {"heaven": [c for c in VARIABLE_LIST_FEATURES_HEAVEN if c in X.columns],
+              "pogo": [v for v in VARIABLE_LIST_DURING if "pogo" in v and v in X.columns]}
+    rated = el[TARGET.name].notna().values
+    df = characteristics(X, None, aux, groups, sub={"Analysed": rated, "No difficulty rating": ~rated})
+    return df.drop(columns="_kind")
 
 # ---------------------------------------------------------------- 2. calibration of the three algorithms
 def calibration_all(pred, n_boot, seed):

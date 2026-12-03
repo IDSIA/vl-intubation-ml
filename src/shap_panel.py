@@ -31,6 +31,7 @@ def draw(cfg, out, serie="HEAVEN + Parameters + POGO", domain="all", top=TOP):
         order = np.argsort(-np.abs(sv).mean(axis=0))[:top]
         ax = f.add_axes([0.40, top_y - (i + 1) * h - i * gap, 0.56, h])
         plt.sca(ax)
+        np.random.seed(0)  # the beeswarm draws the points in random order: fixed seed for a reproducible figure
         shap.summary_plot(sv[:, order], x.iloc[:, order].values.astype(float), feature_names=[label(cols[j]) for j in order],
                           max_display=top, show=False, plot_size=None, color_bar=False)
         ax.set_xlabel(xlabel, fontsize=9.5)

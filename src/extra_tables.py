@@ -1,11 +1,12 @@
-"""Additional TRIPOD-oriented analyses for one configuration (default: the main one). Writes output/<config>/extra/*.tsv:
-  characteristics.tsv  patient characteristics by outcome
-  thresholds.tsv       sensitivity / specificity / PPV / NPV of the logistic regression at clinical risk thresholds (bootstrap CI)
-  calibration.tsv      calibration-in-the-large, calibration slope and O:E ratio of the out-of-fold predictions (bootstrap CI)
-  interactions.tsv     additive versus pairwise-interaction logistic regression (HEAVEN + POGO): likelihood-ratio test and 20-fold CV
-  missing.tsv          missing values per variable (group of variables), overall and per domain
-  temporal.tsv         temporal validation: models fitted on the first 75% of the period, tested on the last 25%
-Usage: python -m src.extra_tables [--config adult_vl_noblade] [--n_boot 2000] [--only characteristics,thresholds,...]
+"""Further analyses of the main configuration (default: adult_vl_noblade). Writes output/<config>/extra/:
+  characteristics.tsv          patient characteristics, overall and by outcome (Table 1)
+  calibration.tsv              calibration intercept and slope of the logistic regression models (bootstrap CI)
+  by_sex.tsv                   performance in women and men (Table S4)
+  anticipation*.tsv / .json    comparison with the anaesthetist's anticipation of a difficult airway (Table 2, Table S3)
+  missing.tsv                  missing values per variable, overall and per domain (Table S8)
+  temporal.tsv / .json         temporal validation: first nine months versus last three (Table S7)
+  pooled_within.tsv            single model trained on all intubations, evaluated in each subset (Tables S10-S11)
+Usage: python -m src.extra_tables [--config adult_vl_noblade] [--n_boot 2000] [--only characteristics,calibration,...]
 """
 import argparse
 import json
@@ -18,8 +19,7 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
-from sklearn.model_selection import StratifiedKFold
+from sklearn.metrics import average_precision_score, roc_auc_score
 
 from src.data import CONFIGS, DOMAINS, SERIES_ORDER, columns_for, kbest_for, load
 from src.labels import label
@@ -27,8 +27,8 @@ from src.metrics import METRICS, boot_indices, ci, metric
 
 FILTERS = CONFIGS
 RAW = Path("data/HEAVENStudy-SUPSIOct26_DATA_2026-10-13_1230_raw.csv")
-HEAVEN_NAMES = {1: "H – Hypoxaemia", 2: "E – Extremes of size", 3: "A – Anatomical abnormalities", 4: "V – Vomit / blood / fluid", 5: "E – Exsanguination",
-                6: "N – Neck mobility issues"}
+# labels of Table 1 of the manuscript
+FACTOR_ROWS = ["Hypoxaemia", "Obesity", "Anatomical abnormalities", "Vomit / blood / fluid", "Exsanguination", "Restricted neck mobility"]
 
 
 def pct(n, d):
@@ -41,9 +41,13 @@ def med_iqr(s):
 
 
 # ---------------------------------------------------------------- 1. characteristics
-def characteristics(X, y, aux, groups):
+def characteristics(X, y, aux, groups, sub=None):
+    """Table 1: characteristics of the intubations, overall and by outcome (sub=None), or of any groups of intubations
+    (sub: name -> boolean mask, e.g. analysed versus without a difficulty rating, Table S12)."""
     out = []
-    sub = {"All": np.ones(len(y), bool), "Easy": (y.values == 0), "Difficult": (y.values == 1)}
+    if sub is None:
+        sub = {"All": np.ones(len(y), bool), "Easy": (y.values == 0), "Difficult": (y.values == 1)}
+    sub = {k: np.asarray(m, bool) for k, m in sub.items()}
     N = {k: int(m.sum()) for k, m in sub.items()}
 
     def row(name, fn, kind):
@@ -69,7 +73,7 @@ def characteristics(X, y, aux, groups):
         binary(name, (X[group_cols].sum(axis=1) == 0).astype(float).values)
 
     def header(name):
-        out.append({"Characteristic": name, "All": "", "Easy": "", "Difficult": "", "_kind": "head"})
+        out.append({"Characteristic": name, **{k: "" for k in sub}, "_kind": "head"})
 
     cont("Age (years), median [IQR]", X["alter"])
     binary("Female sex", (aux["geschlecht"] == 2).astype(float).values)
@@ -98,11 +102,11 @@ def characteristics(X, y, aux, groups):
         not_recorded("   Dental status: not recorded", dent)
     cont("SpO2 before intubation (%), median [IQR]", X["praemed_spo2"])
     binary("Difficult airway anticipated by the anaesthetist", (aux["einschaetzung_schwierig"] == 2).where(aux["einschaetzung_schwierig"].notna()).astype(float).values)
-    header("HEAVEN criteria")
-    for i, c in enumerate(groups["heaven"], start=1):
-        binary(f"   {HEAVEN_NAMES[i]}", X[c].values)
+    header("Six anatomical and physiological factors")
+    for name, c in zip(FACTOR_ROWS, groups["heaven"]):
+        binary(f"   {name}", X[c].values)
     n_crit = X[groups["heaven"]].sum(axis=1)
-    for k, lab in [(0, "   No criterion"), (1, "   One criterion"), (2, "   Two or more criteria")]:
+    for k, lab in [(0, "   No factor"), (1, "   One factor"), (2, "   Two or more factors")]:
         binary(lab, ((n_crit >= k) if k == 2 else (n_crit == k)).astype(float).values)
     header("POGO score")
     pogo = X[groups["pogo"][0]]
@@ -120,35 +124,11 @@ def characteristics(X, y, aux, groups):
                       (4, "Intubated by a nurse anaesthetist")]:
         binary(f"   {lab}", np.where(np.isnan(who), np.nan, (who == code).astype(float)))
     df = pd.DataFrame(out)
-    df.columns = ["Characteristic"] + [f"{k} (n = {N[k]})" for k in ["All", "Easy", "Difficult"]] + ["_kind"]
+    df.columns = ["Characteristic"] + [f"{k} (n = {N[k]})" for k in sub] + ["_kind"]
     return df
 
 
 # ---------------------------------------------------------------- 2. thresholds
-def thresholds(pred, n_boot, seed, model="lr", domain="all", series=("HEAVEN", "HEAVEN + POGO", "HEAVEN + Parameters + POGO"), ths=(0.05, 0.10, 0.20, 0.30)):
-    rows = []
-    for serie in series:
-        d = pred[(pred.model == model) & (pred.mask_name == domain) & (pred.serie_name == serie)].sort_values("idx")
-        if d.empty:
-            continue
-        y, p = d.y_trues.values.astype(int), d.y_probs_1.values
-        idx = boot_indices(len(y), n_boot, seed)
-
-        def stats(yy, pp, t):
-            f = pp >= t
-            tp, fp, fn, tn = (f & (yy == 1)).sum(), (f & (yy == 0)).sum(), (~f & (yy == 1)).sum(), (~f & (yy == 0)).sum()
-            return np.array([f.mean(), tp / max(tp + fn, 1), tn / max(tn + fp, 1), tp / max(tp + fp, 1), tn / max(tn + fn, 1)])
-
-        for t in ths:
-            est = stats(y, p, t)
-            bs = np.array([stats(y[i], p[i], t) for i in idx])
-            lo, hi = np.percentile(bs, 2.5, axis=0), np.percentile(bs, 97.5, axis=0)
-            rows.append(dict(serie=serie, threshold=t, n_flagged=int((p >= t).sum()),
-                             **{k: f"{100 * e:.0f}% ({100 * l:.0f}–{100 * h:.0f})" for k, e, l, h in zip(["flagged", "sensitivity", "specificity", "ppv", "npv"], est, lo, hi)}))
-    return pd.DataFrame(rows)
-
-
-# ---------------------------------------------------------------- 3. calibration
 def _calib(y, p):
     lp = np.log(np.clip(p, 1e-6, 1 - 1e-6) / (1 - np.clip(p, 1e-6, 1 - 1e-6)))
     slope = sm.GLM(y, sm.add_constant(lp), family=sm.families.Binomial()).fit().params[1]
@@ -164,7 +144,7 @@ def calibration(pred, n_boot, seed, model="lr"):
             if d.empty:
                 continue
             y, p = d.y_trues.values.astype(float), d.y_probs_1.values
-            idx = boot_indices(len(y), min(n_boot, 1000), seed)
+            idx = boot_indices(len(y), n_boot, seed)
             est = _calib(y, p)
             bs = np.array([_calib(y[i], p[i]) for i in idx])
             lo, hi = np.percentile(bs, 2.5, axis=0), np.percentile(bs, 97.5, axis=0)
@@ -276,114 +256,6 @@ def anticipation(X, y, aux, groups, cfg_dir, n_boot, seed):
     return pd.DataFrame(rows), pd.DataFrame(diffs), info
 
 
-def first_attempt(X, y, aux, groups, cfg_dir, n_boot, seed, jobs=7):
-    """Secondary outcome: failure of the first attempt (two or more airway manipulations, or a change of operator). Logistic regression,
-    same cached imputations and folds as the main analysis (folds stratified on the primary outcome; imputation does not use the outcome)."""
-    from concurrent.futures import ProcessPoolExecutor
-    from src.impute import load_fold, splits
-    from src.metrics import ci, metric
-
-    r = _raw_cols(aux, ["atemweg_anzahl_atemwegsmanipulationen", "atemweg_anzahl_handwechsel"])
-    man, hw = r["atemweg_anzahl_atemwegsmanipulationen"], r["atemweg_anzahl_handwechsel"]
-    known = man.isin([1, 2, 3, 4, 5, 6]).values
-    fail = ((man >= 2) & (man <= 6)) | hw.isin([1, 2, 3])
-    y2 = pd.Series(fail.astype(int).values)
-    xm, ym, sp = splits(X, y, pd.Series(True, index=X.index), 20, 42)
-    jobs_args = [(str(cfg_dir), s_, list(columns_for(s_, groups)), kbest_for(s_), groups["parameters"]) for s_ in SERIES_ORDER]
-    global _FA_CTX
-    _FA_CTX = (sp, y2.values, known)
-    with ProcessPoolExecutor(jobs) as ex:
-        preds = dict(zip(SERIES_ORDER, ex.map(_fa_job, jobs_args)))
-    yy = y2.values[known]
-    idx = boot_indices(len(yy), n_boot, seed)
-    rows = []
-    for s_, p in preds.items():
-        p = p[known]
-        row = dict(serie=s_)
-        for m in ["AUPRC", "AUROC", "Brier score"]:
-            lo, hi = ci(m, yy, p, idx)
-            fmt = "{:.4f}" if m == "Brier score" else "{:.3f}"
-            row[m] = f"{fmt.format(metric(m, yy, p))} ({fmt.format(lo)}–{fmt.format(hi)})"
-        rows.append(row)
-    pogo = 1.0 - X[groups["pogo"][0]].values
-    for name, score in [("POGO score (ranking)", None), ("HEAVEN count (ranking)", None)]:
-        pass
-    info = dict(n=int(known.sum()), events=int(yy.sum()), prevalence=float(yy.mean()), excluded=int((~known).sum()),
-                overlap_difficult=int(((y.values == 1) & (y2.values == 1) & known).sum()))
-    return pd.DataFrame(rows), info
-
-
-_FA_CTX = None
-
-
-def _fa_job(args):
-    import warnings as _w
-
-    _w.filterwarnings("ignore")
-    from src.impute import load_fold
-    from src.tuning import TunedModel
-
-    cfg_dir, serie, cols, k, params = args
-    sp, y2, known = _FA_CTX
-    out = np.full(len(y2), np.nan)
-    for i, (tr, ts) in enumerate(sp):
-        tr_i, ts_i = load_fold(Path(cfg_dir), "all", i)
-        kt = known[tr]
-        tm = TunedModel("lr", params, k, 42 + i, 20).fit(tr_i[cols][kt], pd.Series(y2[tr][kt]))
-        out[ts] = tm.predict_proba(ts_i[cols])[:, 1]
-    return out
-
-
-# ---------------------------------------------------------------- 5. interactions
-def interactions(X, y, groups, seed=42, folds=20):
-    pogo = groups["pogo"][0]
-    d = X[groups["heaven"] + [pogo]].copy()
-    d["y"] = y.values
-    d = d.dropna().reset_index(drop=True)
-    H = [f"HEAVEN {HEAVEN_NAMES[i]}" for i in range(1, 7)]
-    A = pd.DataFrame({h: d[c].astype(float).values for h, c in zip(H, groups["heaven"])})
-    p = d[pogo].clip(lower=0.25).values
-    for name, lev in [("POGO 51–75%", 0.75), ("POGO 26–50%", 0.5), ("POGO 0–25%", 0.25)]:
-        A[name] = (p == lev).astype(float)
-    B = A.copy()
-    pogo_num = (1 - p) / 0.25  # 0 (> 75%) ... 3 (0–25%): steps of decreasing glottic opening
-    dropped = []
-    for i, h in enumerate(H):
-        v = A[h].values * pogo_num
-        if (v > 0).sum() >= 10:
-            B[f"{h} × POGO"] = v
-        else:
-            dropped.append(f"{h} × POGO")
-    for i in range(6):
-        for j in range(i + 1, 6):
-            v = A[H[i]].values * A[H[j]].values
-            if v.sum() >= 10:
-                B[f"{H[i]} × {H[j]}"] = v
-            else:
-                dropped.append(f"{H[i]} × {H[j]}")
-    yy = d["y"].astype(float).values
-    mA = sm.Logit(yy, sm.add_constant(A)).fit(disp=0, maxiter=200)
-    mB = sm.Logit(yy, sm.add_constant(B)).fit(disp=0, maxiter=200, method="bfgs")
-    from scipy.stats import chi2
-
-    lr_stat = 2 * (mB.llf - mA.llf)
-    df = B.shape[1] - A.shape[1]
-    p_lrt = chi2.sf(lr_stat, df)
-    # 20-fold CV of both models (same folds), light L2 to avoid separation in sparse interaction terms
-    skf = StratifiedKFold(folds, shuffle=True, random_state=seed)
-    cv = {}
-    for name, M in [("additive", A), ("interactions", B)]:
-        pr = np.zeros(len(yy))
-        for tr, ts in skf.split(M, yy):
-            clf = LogisticRegression(C=1000.0, max_iter=10000).fit(M.values[tr], yy[tr])
-            pr[ts] = clf.predict_proba(M.values[ts])[:, 1]
-        cv[name] = dict(AUPRC=average_precision_score(yy, pr), AUROC=roc_auc_score(yy, pr), Brier=brier_score_loss(yy, pr))
-    sig = [(k, float(np.exp(mB.params[k])), float(mB.pvalues[k])) for k in B.columns if "×" in k and mB.pvalues[k] < 0.05]
-    return dict(n=len(d), n_difficult=int(yy.sum()), n_terms_added=df, dropped=dropped, llf_additive=mA.llf, llf_interactions=mB.llf,
-                lr_stat=lr_stat, p_lrt=p_lrt, aic_additive=mA.aic, aic_interactions=mB.aic, cv=cv, significant_terms=sig)
-
-
-# ---------------------------------------------------------------- 7. missing values
 def missing(X, masks):
     rows = []
     groups_of = {}
@@ -500,7 +372,7 @@ if __name__ == "__main__":
     ap.add_argument("--config", default="adult_vl_noblade")
     ap.add_argument("--n_boot", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--only", default="characteristics,thresholds,calibration,fairness,anticipation,interactions,missing,temporal,pooled_within")  # first_attempt: on request
+    ap.add_argument("--only", default="characteristics,calibration,fairness,anticipation,missing,temporal,pooled_within")
     cli = ap.parse_args()
     cfg_dir = Path("output") / cli.config
     out = cfg_dir / "extra"
@@ -513,9 +385,6 @@ if __name__ == "__main__":
     if "characteristics" in only:
         characteristics(X, y, aux, groups).to_csv(out / "characteristics.tsv", sep="\t", index=False)
         print("characteristics done")
-    if "thresholds" in only:
-        thresholds(pred, cli.n_boot, cli.seed).to_csv(out / "thresholds.tsv", sep="\t", index=False)
-        print("thresholds done")
     if "calibration" in only:
         calibration(pred, cli.n_boot, cli.seed).to_csv(out / "calibration.tsv", sep="\t", index=False)
         print("calibration done")
@@ -528,14 +397,6 @@ if __name__ == "__main__":
         a_diff.to_csv(out / "anticipation_diff.tsv", sep="\t", index=False)
         json.dump(a_info, open(out / "anticipation.json", "w"), indent=1)
         print("anticipation done", a_info)
-    if "first_attempt" in only:
-        f_tab, f_info = first_attempt(X, y, aux, groups, cfg_dir, cli.n_boot, cli.seed)
-        f_tab.to_csv(out / "first_attempt.tsv", sep="\t", index=False)
-        json.dump(f_info, open(out / "first_attempt.json", "w"), indent=1)
-        print("first attempt done", f_info)
-    if "interactions" in only:
-        json.dump(interactions(X, y, groups), open(out / "interactions.json", "w"), indent=1)
-        print("interactions done")
     if "missing" in only:
         X_full, _, _, _, _ = load(*FILTERS[cli.config], max_missing=None)
         ms = missing(X_full, masks)
